@@ -15,8 +15,8 @@ class TimeGMM(Forecaster):
         patch_len: int,
         kernel_size:int,
         emb_dim:int,
-        M:int=8,
-        revin:int=1,
+        K:int=8,
+        grin:int=1,
         **kwargs
     ):
         super().__init__(**kwargs)
@@ -27,8 +27,8 @@ class TimeGMM(Forecaster):
         else:
             self.enc_linear = nn.Identity()
 
-        self.M = M
-        self.revin = revin
+        self.M = K
+        self.revin = grin
 
         # Decompsition Kernel Size
         self.kernel_size = kernel_size
@@ -52,12 +52,12 @@ class TimeGMM(Forecaster):
             nn.Linear(2*emb_dim, 2*emb_dim),
             nn.GELU(),
             nn.Dropout(0.1),
-            nn.Linear(2*emb_dim, 3*M*patch_len)
+            nn.Linear(2*emb_dim, 3*K*patch_len)
         )
 
         self.softmax = nn.Softmax(dim=-1)
 
-        if revin == 1:
+        if grin == 1:
             self.grin_layer = GRIN(c_in, affine=True, subtract_last=False)
 
 
@@ -179,5 +179,4 @@ class TimeGMM(Forecaster):
         samples = samples_flat.permute(1, 0)           # (B*C*L, N)
         samples = samples.reshape(B, C, L, num_samples)
 
-        return samples.permute(0, 3, 2, 1)
-    
+        return samples.permute(0, 3, 2, 1), weight, mean, std

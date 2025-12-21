@@ -18,7 +18,7 @@ class Evaluator:
     def coverage_name(self, q):
         return f"Coverage[{q}]"
 
-    def get_sequence_metrics(self, targets, forecasts, seasonal_error=None, samples_dim=1,loss_weights=None):
+    def get_sequence_metrics(self, targets, forecasts, seasonal_error=None, samples_dim=1, loss_weights=None):
         mean_forecasts = forecasts.mean(axis=samples_dim)
         median_forecasts = np.quantile(forecasts, 0.5, axis=samples_dim)
         metrics = {
@@ -32,9 +32,6 @@ class Evaluator:
         
         if seasonal_error is not None:
             metrics["MASE"] = mase(targets, median_forecasts, seasonal_error)
-
-        #
-        metrics["NMAE"] = abs_error(targets, mean_forecasts) / metrics["abs_target_sum"]
         
         metrics["RMSE"] = np.sqrt(metrics["MSE"])
         metrics["NRMSE"] = metrics["RMSE"] / metrics["abs_target_mean"]
@@ -95,7 +92,7 @@ class Evaluator:
 
     @property
     def selected_metrics(self):
-        return ['ND','NMAE', 'CRPS']
+        return ['ND', 'CRPS']
 
     def __call__(self, targets, forecasts, past_data, freq, loss_weights=None):
         """
@@ -141,3 +138,6 @@ def process_tensor(targets):
     else:
         raise TypeError("targets must be a torch.Tensor or a numpy.ndarray")
     return targets
+
+
+

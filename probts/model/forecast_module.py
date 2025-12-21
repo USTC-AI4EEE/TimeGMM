@@ -68,6 +68,8 @@ class ProbTSForecastModule(pl.LightningModule):
         print(f'sampling_weight_scheme: {sampling_weight_scheme}')
         self.save_hyperparameters()
 
+        self.idx = 0
+
     @classmethod
     def load_from_checkpoint(self, checkpoint_path, scaler=None, learning_rate=None, no_training=False, **kwargs):
         model = load_checkpoint(self, checkpoint_path, scaler=scaler, learning_rate=learning_rate, no_training=no_training, **kwargs)
@@ -102,10 +104,31 @@ class ProbTSForecastModule(pl.LightningModule):
         self.batch_size.append(orin_past_data.shape[0])
         
         batch_data.past_target_cdf = self.scaler.transform(batch_data.past_target_cdf)
-        forecasts = self.forecaster.forecast(batch_data, self.num_samples)[:,:, :pred_len]
-        
+        ret = self.forecaster.forecast(batch_data, self.num_samples)
+
+        if isinstance(ret, tuple):
+            forecasts, weight, mean, std = ret
+        else:
+            forecasts = ret
+
+        forecasts = forecasts[:,:, :pred_len]
+
         # Calculate denorm metrics
         denorm_forecasts = self.scaler.inverse_transform(forecasts)
+
+        # Add for Vis
+        # for i in range(orin_future_data.shape[0]):
+        #     if self.idx == 18:
+        #         print(orin_future_data[i].shape, denorm_forecasts[i].shape)
+
+        #         if len(orin_future_data[i].shape) == 2:
+        #             select = 6
+        #             visualize_prob_forecast(orin_future_data[i, :, select], denorm_forecasts[i, :, :, select], 'vis.png')
+
+        #     print(self.idx)
+        #     self.idx += 1
+        # ===
+        
         metrics = self.evaluator(orin_future_data, denorm_forecasts, past_data=orin_past_data, freq=self.forecaster.freq)
         self.metrics_dict = update_metrics(metrics, stage, target_dict=self.metrics_dict)
         
@@ -198,3 +221,106 @@ class ProbTSForecastModule(pl.LightningModule):
             return {"optimizer": optimizer, "lr_scheduler": lr_scheduler}
 
         return optimizer
+    
+
+def visualize_gmm_forecast_enhanced(y_true, weights, means, vars, save_path='vis.png'):
+    import numpy as np
+    import matplotlib.pyplot as plt
+
+    def to_np(x): return x.detach().cpu().numpy()
+    y_true, w, mu, sigma = to_np(y_true), to_np(weights), to_np(means), np.sqrt(to_np(vars))
+    T, K = w.shape
+
+    y_min = min(y_true.min(), (mu - 3 * sigma).min())
+    y_max = max(y_true.max(), (mu + 3 * sigma).max())
+    y_grid = np.linspace(y_min, y_max, 400)
+    
+    yy = y_grid[:, None, None]
+    ww = w[None, :, :]
+    mm = mu[None, :, :]
+    ss = sigma[None, :, :]
+    pdf = (ww / (np.sqrt(2 * np.pi) * ss)) * np.exp(-0.5 * ((yy - mm) / ss) ** 2)
+    density = np.sum(pdf, axis=2) # [Y_grid, T]
+
+    plt.figure(figsize=(12, 6), dpi=150)
+    x_axis = np.arange(T)
+
+    pcm = plt.pcolormesh(x_axis, y_grid, density, 
+                         shading='gouraud', 
+                         cmap='turbo') 
+    
+
+    plt.contour(x_axis, y_grid, density, 
+                levels=20, colors='black', alpha=0.2, linewidths=0.5)
+    
+    plt.plot(x_axis, y_true, color='white', linewidth=1.5, label='Ground Truth')
+
+    plt.title('TimeGMM Forecast Density', fontsize=14)
+    plt.xlabel('Time Step')
+    plt.ylabel('Value')
+    
+    cbar = plt.colorbar(pcm, label='Probability Density (Power Scale)')
+    cbar.ax.tick_params(labelsize=8)
+    
+    plt.legend(loc='upper right')
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=300)
+    plt.close()
+    print(f"Enhanced visualization saved to {save_path}")
+
+
+
+
+def visualize_prob_forecast(gt, pred_samples, save_path='vis.png'):
+    import numpy as np
+    import matplotlib.pyplot as plt
+    from scipy.stats import gaussian_kde
+
+    gt = gt.squeeze(0).cpu().numpy()
+    pred_samples = pred_samples.squeeze(0).cpu().numpy()
+    
+    n_samples, length = pred_samples.shape
+    time = np.arange(length)
+    
+    fig, ax = plt.subplots(figsize=(14, 7))
+    
+    grid_time = np.linspace(0, length-1, 200)
+    grid_value = np.linspace(0, 60, 200)
+
+    ax.set_ylim([0, 60])
+    
+    time_grid, value_grid = np.meshgrid(grid_time, grid_value)
+    density_grid = np.zeros_like(value_grid)
+    
+    for i, t in enumerate(grid_time):
+        t_idx = int(round(t))
+        t_idx = max(0, min(length-1, t_idx))
+        
+        values = pred_samples[:, t_idx]
+        
+        if len(values) > 1:
+            kde = gaussian_kde(values, bw_method=0.2)
+            density = kde(grid_value)
+            density_grid[:, i] = density / density.max()  # 归一化到[0,1]
+    
+    levels = np.linspace(0, 1, 11)
+    contour = ax.contourf(time_grid, value_grid, density_grid, 
+                         levels=levels, alpha=1, cmap='turbo')
+
+    ax.plot(time, gt, color='white', linewidth=3, 
+            label='Ground Truth', zorder=6)
+    
+    cbar = fig.colorbar(contour, ax=ax, orientation='vertical', pad=0.02)
+    cbar.set_label('Probability Density (normalized)', fontsize=11)
+    
+    ax.set_xlabel('Time Step', fontsize=12)
+    ax.set_ylabel('Value', fontsize=12)
+    ax.set_title('Probabilistic Forecast with Continuous Density Visualization', 
+                fontsize=14, fontweight='bold')
+    ax.legend(loc='best', fontsize=11)
+    ax.grid(True, alpha=0.3, linestyle='--')
+    
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=300, bbox_inches='tight')
+    plt.close()
+    print(f"Visualization saved to {save_path}")
