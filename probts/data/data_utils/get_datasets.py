@@ -36,7 +36,8 @@ def get_dataset_info(dataset, data_path=None, freq=None):
         'caiso': ('caiso/caiso_20130101_20210630.csv', 'H'),
         'nordpool': ('nordpool/production.csv', 'H'),
         'turkey_power': ('kaggle/power Generation and consumption.csv', 'H'),
-        'istanbul_traffic': ('kaggle/istanbul_traffic.csv', 'H')
+        'istanbul_traffic': ('kaggle/istanbul_traffic.csv', 'H'),
+        '202609multimodal': ('_mydatasets/TengyuanLiu/mydataset.csv', 'H'),
     }
     
     if dataset in paths:

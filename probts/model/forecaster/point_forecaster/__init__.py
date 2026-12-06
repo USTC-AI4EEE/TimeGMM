@@ -12,8 +12,6 @@ from .itransformer import iTransformer
 from .autoformer import Autoformer
 from .tsmixer import TSMixer
 from .elastst import ElasTST
-from .time_moe import TimeMoE
-from .timesfm import TimesFM
 from .moderntcn import ModernTCN
 
 # ------- add timesfm to sys.path ----------
@@ -36,6 +34,8 @@ modules = [
     ('units', 'UniTS'),
     ('forecastpfn', 'ForecastPFN'),
     ('tinytimemixer', 'TinyTimeMixer'),
+    ('time_moe', 'TimeMoE'),
+    ('timesfm', 'TimesFM'),
 ]
 
 for module, class_name in modules:

@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import torch
 from torch import optim
@@ -108,6 +109,11 @@ class ProbTSForecastModule(pl.LightningModule):
 
         if isinstance(ret, tuple):
             forecasts, weight, mean, std = ret
+            if stage == 'test':
+                mean_plot, std_plot = self._denormalize_gmm_params(mean, std)
+                self.gmm_weight_list.append(weight.detach().cpu())
+                self.gmm_mean_list.append(mean_plot.detach().cpu())
+                self.gmm_std_list.append(std_plot.detach().cpu())
         else:
             forecasts = ret
 
@@ -179,6 +185,9 @@ class ProbTSForecastModule(pl.LightningModule):
         self.avg_metrics = {}
         self.avg_hor_metrics = {}
         self.batch_size = []
+        self.gmm_weight_list = []
+        self.gmm_mean_list = []
+        self.gmm_std_list = []
 
     def on_test_epoch_end(self):
         if len(self.hor_metrics) > 0:
@@ -190,6 +199,35 @@ class ProbTSForecastModule(pl.LightningModule):
         
         if isinstance(self.forecaster.prediction_length, int) or len(self.forecaster.prediction_length) < 2:
             self.log_dict(self.avg_metrics, logger=True)
+
+        self._save_gmm_params()
+
+    def _denormalize_gmm_params(self, mean, std):
+        """Map GMM mean/std from scaler space to original data scale. Shapes [B, C, L, K]."""
+        loc = getattr(self.scaler, 'mean', None)
+        scale = getattr(self.scaler, 'scale', None)
+        if loc is None or scale is None:
+            return mean, std
+        loc = loc.to(mean.device).reshape(1, -1, 1, 1)
+        eps = getattr(self.scaler, 'epsilon', 1e-9)
+        scale = scale.to(mean.device).reshape(1, -1, 1, 1) + eps
+        return mean * scale + loc, std * scale
+
+    def _save_gmm_params(self):
+        if not getattr(self, 'gmm_weight_list', None):
+            return
+        weight = torch.cat(self.gmm_weight_list, dim=0).numpy()
+        mean = torch.cat(self.gmm_mean_list, dim=0).numpy()
+        std = torch.cat(self.gmm_std_list, dim=0).numpy()
+        logger = getattr(self.trainer, 'logger', None)
+        if logger is not None and getattr(logger, 'save_dir', None):
+            save_dir = os.path.dirname(logger.save_dir)
+        else:
+            save_dir = self.trainer.default_root_dir
+        os.makedirs(save_dir, exist_ok=True)
+        save_path = os.path.join(save_dir, 'test_gmm_params.npz')
+        np.savez_compressed(save_path, weight=weight, mean=mean, std=std)
+        print(f'GMM params saved to {save_path}  weight/mean/std {weight.shape}')
 
     def predict_step(self, batch, batch_idx):
         batch_data = ProbTSBatchData(batch, self.device)
